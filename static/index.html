@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SentinelRAG — RBAC Hybrid RAG &amp; PDF Knowledge Base</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased">
+
+  <!-- Top Navigation -->
+  <header class="border-b border-slate-800 bg-slate-900/90 sticky top-0 z-30 backdrop-blur">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white">S</div>
+        <div>
+          <h1 class="text-base font-bold tracking-tight">SentinelRAG <span class="text-xs font-normal text-slate-400">KBMS + Hybrid RAG</span></h1>
+          <div id="health-pill" class="text-[11px] text-slate-400 flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-slate-500"></span> Checking health...
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-3">
+        <!-- Demo Role Switcher -->
+        <label class="flex items-center gap-2 text-xs text-slate-300 bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700">
+          <span>Active Role:</span>
+          <select id="role-select" onchange="onRoleChange()" class="bg-transparent font-semibold text-blue-400 focus:outline-none">
+            <option value="intern" class="bg-slate-900">intern</option>
+            <option value="engineering" class="bg-slate-900">engineering</option>
+            <option value="hr" class="bg-slate-900">hr</option>
+            <option value="admin" class="bg-slate-900">admin</option>
+          </select>
+        </label>
+
+        <!-- Workspace Tabs -->
+        <div class="flex bg-slate-800 p-1 rounded-lg border border-slate-700 text-xs font-semibold">
+          <button id="nav-member" onclick="switchWorkspace('member')" class="px-3 py-1.5 rounded-md bg-blue-600 text-white">Member Workspace</button>
+          <button id="nav-admin" onclick="switchWorkspace('admin')" class="px-3 py-1.5 rounded-md text-slate-300 hover:text-white">Admin Console</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- MEMBER WORKSPACE                                                       -->
+  <!-- ===================================================================== -->
+  <main id="ws-member" class="max-w-7xl mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+    <!-- Chat Column -->
+    <section class="lg:col-span-7 flex flex-col bg-slate-900 border border-slate-800 rounded-xl overflow-hidden h-[78vh]">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h2 class="text-sm font-semibold">Grounded AI Assistant</h2>
+          <p class="text-xs text-slate-400">Searches only <span class="text-emerald-400">approved</span> PDFs authorized for your active role.</p>
+        </div>
+        <button onclick="resetChat()" class="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">New Chat</button>
+      </div>
+
+      <div id="chat-messages" class="flex-1 overflow-y-auto p-4 space-y-4 text-sm">
+        <div class="bg-slate-800/60 border border-slate-700/70 rounded-lg p-3 text-slate-300 text-xs">
+          Ask any question about approved PDFs, or upload a new PDF on the right for Admin approval. Click citations like <span class="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 font-mono">[1, p.2]</span> to open that exact PDF page.
+        </div>
+      </div>
+
+      <form onsubmit="sendChat(event)" class="p-3 border-t border-slate-800 bg-slate-900 flex gap-2">
+        <input id="chat-input" type="text" required placeholder="Ask a question (e.g. How do we recover from ERR_504_GATEWAY?)"
+               class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+        <button id="chat-send-btn" type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-sm font-semibold text-white">Send</button>
+      </form>
+    </section>
+
+    <!-- Right Sidebar: Trace + Upload + Library -->
+    <aside class="lg:col-span-5 space-y-4">
+
+      <!-- Live Trace Inspector -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-blue-400">Live Trace Inspector</h3>
+          <span id="trace-badges" class="text-[11px] text-slate-400">Waiting for query</span>
+        </div>
+        <div id="trace-metrics" class="grid grid-cols-3 gap-2 text-xs">
+          <div class="bg-slate-950 border border-slate-800 rounded p-2"><div class="text-slate-400">Embed / DB</div><div id="tr-edb" class="font-mono font-semibold mt-0.5">-</div></div>
+          <div class="bg-slate-950 border border-slate-800 rounded p-2"><div class="text-slate-400">Rerank / TTFT</div><div id="tr-rt" class="font-mono font-semibold mt-0.5">-</div></div>
+          <div class="bg-slate-950 border border-slate-800 rounded p-2"><div class="text-slate-400">Total / Cost</div><div id="tr-tc" class="font-mono font-semibold mt-0.5">-</div></div>
+        </div>
+        <div id="trace-chunks" class="space-y-2 max-h-44 overflow-y-auto text-xs"></div>
+      </div>
+
+      <!-- Member PDF Upload -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <h3 class="text-sm font-semibold text-emerald-400">Upload PDF for Admin Review</h3>
+        <form id="upload-form" onsubmit="submitPdf(event)" class="space-y-2.5 text-xs">
+          <input id="up-title" type="text" required placeholder="Document Title (e.g. API Runbook)"
+                 class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 focus:outline-none focus:border-emerald-500" />
+          <input id="up-file" type="file" accept=".pdf,application/pdf" required
+                 class="w-full text-slate-300 file:mr-3 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700" />
+          <div class="flex flex-wrap items-center gap-3 text-slate-300">
+            <span class="text-slate-400">Suggested access:</span>
+            <label class="flex items-center gap-1"><input type="checkbox" name="up-role" value="intern" checked /> intern</label>
+            <label class="flex items-center gap-1"><input type="checkbox" name="up-role" value="engineering" checked /> engineering</label>
+            <label class="flex items-center gap-1"><input type="checkbox" name="up-role" value="hr" /> hr</label>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <button type="submit" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 font-semibold text-white">Submit PDF (Pending)</button>
+            <span id="upload-status" class="text-slate-400"></span>
+          </div>
+        </form>
+        <div id="my-submissions" class="pt-2 border-t border-slate-800 space-y-1 max-h-28 overflow-y-auto text-xs"></div>
+      </div>
+
+      <!-- Approved PDF Library -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold">Approved PDF Library</h3>
+          <button onclick="loadMemberDocs()" class="text-xs text-blue-400 hover:underline">Refresh</button>
+        </div>
+        <div id="member-docs" class="space-y-2 max-h-40 overflow-y-auto text-xs"></div>
+      </div>
+
+    </aside>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- ADMIN CONSOLE                                                          -->
+  <!-- ===================================================================== -->
+  <main id="ws-admin" class="hidden max-w-7xl mx-auto p-4 space-y-5">
+
+    <!-- Admin Auth Bar -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-sm font-bold">Admin Control Plane</h2>
+        <p class="text-xs text-slate-400">Enter your <code class="text-amber-300">ADMIN_API_KEY</code> to review PDFs, edit/delete chunks, and inspect RAG metrics.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <input id="admin-key-input" type="password" placeholder="X-Admin-Key"
+               class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs w-56 focus:outline-none focus:border-blue-500" />
+        <button onclick="unlockAdmin()" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white">Unlock &amp; Refresh</button>
+        <span id="admin-auth-status" class="text-xs text-slate-400">Locked</span>
+      </div>
+    </div>
+
+    <div id="admin-body" class="hidden space-y-5">
+      <!-- Performance Overview Cards -->
+      <section class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 text-xs">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-slate-400">Pending Review</div><div id="m-pending" class="text-xl font-bold text-amber-400 mt-1">0</div></div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-slate-400">Approved PDFs</div><div id="m-approved" class="text-xl font-bold text-emerald-400 mt-1">0</div></div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-slate-400">Total Chunks</div><div id="m-chunks" class="text-xl font-bold text-blue-400 mt-1">0</div></div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-slate-400">Queries / Cache%</div><div id="m-queries" class="text-xl font-bold mt-1">0</div></div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-slate-400">P50 / P95 (ms)</div><div id="m-latency" class="text-lg font-bold font-mono mt-1">-</div></div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-slate-400">Cost / Refusal%</div><div id="m-cost" class="text-lg font-bold font-mono mt-1">-</div></div>
+      </section>
+
+      <!-- Pending Queue -->
+      <section class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold text-amber-400">Pending PDF Review Queue</h3>
+          <button onclick="loadAdminAll()" class="text-xs text-blue-400 hover:underline">Refresh All</button>
+        </div>
+        <div id="admin-pending-list" class="space-y-2 text-xs"></div>
+      </section>
+
+      <!-- All Docs + Chunk Inspector -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <section class="lg:col-span-6 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+          <h3 class="text-sm font-bold">All Knowledge Base PDFs</h3>
+          <div id="admin-docs-list" class="space-y-2 max-h-[420px] overflow-y-auto text-xs"></div>
+        </section>
+
+        <section class="lg:col-span-6 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 id="chunk-panel-title" class="text-sm font-bold text-blue-400">Chunk Inspector (Select a PDF)</h3>
+          </div>
+          <div id="admin-chunks-list" class="space-y-2 max-h-[420px] overflow-y-auto text-xs text-slate-400">
+            Click "Chunks" on any approved PDF to inspect, edit, or delete individual chunks.
+          </div>
+        </section>
+      </div>
+
+      <!-- Low-Score Audit & Admin Audit Log -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold text-rose-400">Low-Confidence / Refused Queries</h3>
+          <div id="admin-low-queries" class="space-y-1.5 max-h-48 overflow-y-auto"></div>
+        </section>
+        <section class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold text-slate-300">Admin Audit Log</h3>
+          <div id="admin-audit-logs" class="space-y-1.5 max-h-48 overflow-y-auto"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- IN-BROWSER PDF VIEWER MODAL                                            -->
+  <!-- ===================================================================== -->
+  <div id="pdf-modal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-5xl h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between">
+        <span id="pdf-modal-title" class="text-sm font-semibold">PDF Viewer</span>
+        <button onclick="closePdfModal()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs">Close</button>
+      </div>
+      <iframe id="pdf-iframe" class="flex-1 w-full bg-slate-950" title="PDF Preview"></iframe>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- EDIT CHUNK MODAL                                                       -->
+  <!-- ===================================================================== -->
+  <div id="edit-chunk-modal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-2xl p-4 space-y-3">
+      <h3 class="text-sm font-bold">Edit &amp; Re-Embed Chunk</h3>
+      <textarea id="edit-chunk-text" rows="7" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-3 text-xs font-mono focus:outline-none focus:border-blue-500"></textarea>
+      <div class="flex justify-end gap-2 text-xs">
+        <button onclick="closeEditChunk()" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">Cancel</button>
+        <button onclick="saveEditChunk()" class="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 font-semibold text-white">Save &amp; Re-Embed</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentSessionId = null;
+    let currentBlobUrl = null;
+    let editingChunkId = null;
+    let inspectingDocId = null;
+
+    function getRole() { return document.getElementById('role-select').value; }
+    function getAdminKey() { return sessionStorage.getItem('sentinel_admin_key') || ''; }
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    async function checkHealth() {
+      const pill = document.getElementById('health-pill');
+      try {
+        const r = await fetch('/health');
+        const d = await r.json();
+        const ok = d.status === 'ok';
+        pill.innerHTML = `<span class="w-2 h-2 rounded-full ${ok ? 'bg-emerald-400' : 'bg-amber-400'}"></span> ${ok ? 'Postgres + Storage + Groq Ready' : 'Degraded (check /health)'}`;
+      } catch {
+        pill.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span> Offline`;
+      }
+    }
+
+    function switchWorkspace(ws) {
+      document.getElementById('ws-member').classList.toggle('hidden', ws !== 'member');
+      document.getElementById('ws-admin').classList.toggle('hidden', ws !== 'admin');
+      document.getElementById('nav-member').className = ws === 'member' ? 'px-3 py-1.5 rounded-md bg-blue-600 text-white' : 'px-3 py-1.5 rounded-md text-slate-300 hover:text-white';
+      document.getElementById('nav-admin').className = ws === 'admin' ? 'px-3 py-1.5 rounded-md bg-blue-600 text-white' : 'px-3 py-1.5 rounded-md text-slate-300 hover:text-white';
+      if (ws === 'admin' && getAdminKey()) loadAdminAll();
+    }
+
+    function onRoleChange() {
+      resetChat();
+      loadMemberDocs();
+      loadMySubmissions();
+    }
+
+    function resetChat() {
+      currentSessionId = null;
+      document.getElementById('chat-messages').innerHTML = `<div class="bg-slate-800/60 border border-slate-700/70 rounded-lg p-3 text-slate-300 text-xs">Started fresh chat as <strong class="text-blue-400">${esc(getRole())}</strong>.</div>`;
+    }
+
+    function formatAnswerHtml(text, chunks) {
+      let safe = esc(text).replace(/\n/g, '<br/>');
+      return safe.replace(/\[(\d+)(?:,\s*p\.?\s*(\d+))?\]/g, (full, cid, pg) => {
+        const chunk = (chunks || []).find(c => String(c.citation_id) === cid);
+        if (!chunk) return full;
+        const page = pg || chunk.page_number || 1;
+        return `<button onclick="openPdfModal('${esc(chunk.doc_id)}', '${esc(chunk.title)}', ${page}, false)" class="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded bg-blue-600/30 hover:bg-blue-600/50 text-blue-300 font-mono text-xs underline">${full}</button>`;
+      });
+    }
+
+    async function sendChat(e) {
+      e.preventDefault();
+      const input = document.getElementById('chat-input');
+      const query = input.value.trim();
+      if (!query) return;
+      input.value = '';
+
+      const box = document.getElementById('chat-messages');
+      box.innerHTML += `<div class="flex justify-end"><div class="bg-blue-600 text-white rounded-xl px-3.5 py-2 max-w-[85%]">${esc(query)}</div></div>`;
+      const botId = 'bot-' + Date.now();
+      box.innerHTML += `<div class="flex justify-start"><div id="${botId}" class="bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 max-w-[90%] space-y-2"><div class="bot-text text-slate-100">Thinking...</div><div class="bot-actions hidden flex items-center gap-2 pt-1 border-t border-slate-700/70 text-xs"></div></div></div>`;
+      box.scrollTop = box.scrollHeight;
+
+      const btn = document.getElementById('chat-send-btn');
+      btn.disabled = true;
+
+      let fullAnswer = '';
+      try {
+        const resp = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, user_role: getRole(), session_id: currentSessionId }),
+        });
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split('\n\n');
+          buffer = parts.pop();
+
+          for (const block of parts) {
+            let ev = '', data = {};
+            for (const line of block.split('\n')) {
+              if (line.startsWith('event: ')) ev = line.slice(7).trim();
+              if (line.startsWith('data: ')) data = JSON.parse(line.slice(6).trim());
+            }
+            const botEl = document.getElementById(botId);
+            if (ev === 'token' && data.delta) {
+              fullAnswer += data.delta;
+              botEl.querySelector('.bot-text').innerHTML = esc(fullAnswer).replace(/\n/g, '<br/>');
+              box.scrollTop = box.scrollHeight;
+            } else if (ev === 'trace') {
+              currentSessionId = data.session_id;
+              botEl.querySelector('.bot-text').innerHTML = formatAnswerHtml(fullAnswer, data.chunks);
+              const act = botEl.querySelector('.bot-actions');
+              act.classList.remove('hidden');
+              act.innerHTML = `<span class="text-slate-400">Helpful?</span>
+                <button onclick="sendFeedback('${data.trace_id}', 1, this)" class="px-2 py-0.5 rounded bg-slate-700 hover:bg-emerald-700">Yes</button>
+                <button onclick="sendFeedback('${data.trace_id}', -1, this)" class="px-2 py-0.5 rounded bg-slate-700 hover:bg-rose-700">No</button>`;
+              renderTrace(data);
+            }
+          }
+        }
+      } catch (err) {
+        document.getElementById(botId).querySelector('.bot-text').textContent = 'Error: ' + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderTrace(t) {
+      const badges = [];
+      if (t.route) badges.push(`<span class="px-1.5 py-0.5 rounded bg-purple-600/30 text-purple-300 font-mono">${esc(t.route)}</span>`);
+      if (t.cache_hit) badges.push('<span class="px-1.5 py-0.5 rounded bg-emerald-600/30 text-emerald-300">CACHE HIT</span>');
+      if (t.retried) badges.push('<span class="px-1.5 py-0.5 rounded bg-amber-600/30 text-amber-300">SELF-HEALED</span>');
+      if (t.refused) badges.push('<span class="px-1.5 py-0.5 rounded bg-rose-600/30 text-rose-300">REFUSED</span>');
+      document.getElementById('trace-badges').innerHTML = badges.join(' ') || 'Live Search';
+      document.getElementById('tr-edb').textContent = `${t.embed_ms} / ${t.db_ms} ms`;
+      document.getElementById('tr-rt').textContent = `${t.rerank_ms} / ${t.ttft_ms} ms`;
+      document.getElementById('tr-tc').textContent = `${t.total_ms} ms / $${t.cost_usd}`;
+
+      const list = document.getElementById('trace-chunks');
+      if (!t.chunks || !t.chunks.length) {
+        list.innerHTML = '<div class="text-slate-500">No chunks passed confidence/RBAC filter.</div>';
+        return;
+      }
+      list.innerHTML = t.chunks.map(c => `
+        <div class="bg-slate-950 border border-slate-800 rounded p-2 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-slate-200">[${c.citation_id}] ${esc(c.title)} (p.${c.page_number})</span>
+            <button onclick="openPdfModal('${esc(c.doc_id)}', '${esc(c.title)}', ${c.page_number}, false)" class="text-blue-400 hover:underline">View p.${c.page_number}</button>
+          </div>
+          <div class="text-slate-400 font-mono text-[11px]">RRF: ${c.rrf_score} | FlashRank: ${c.rerank_score}</div>
+          <div class="text-slate-300 line-clamp-2">${esc(c.content)}</div>
+        </div>
+      `).join('');
+    }
+
+    async function sendFeedback(traceId, score, btn) {
+      await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trace_id: traceId, feedback: score }),
+      });
+      btn.parentElement.innerHTML = `<span class="text-emerald-400">Feedback saved (${score > 0 ? '+1' : '-1'})</span>`;
+    }
+
+    async function submitPdf(e) {
+      e.preventDefault();
+      const statusEl = document.getElementById('upload-status');
+      const fileInput = document.getElementById('up-file');
+      const roles = [...document.querySelectorAll('input[name="up-role"]:checked')].map(el => el.value);
+      if (!roles.length) { statusEl.textContent = 'Pick at least 1 role'; return; }
+
+      const fd = new FormData();
+      fd.append('file', fileInput.files[0]);
+      fd.append('title', document.getElementById('up-title').value.trim());
+      fd.append('suggested_roles', roles.join(','));
+      fd.append('uploaded_by_role', getRole());
+
+      statusEl.textContent = 'Uploading...';
+      const resp = await fetch('/api/submissions', { method: 'POST', body: fd });
+      const data = await resp.json();
+      if (resp.ok) {
+        statusEl.innerHTML = `<span class="text-amber-400">Queued (${data.status})</span>`;
+        document.getElementById('upload-form').reset();
+        loadMySubmissions();
+      } else {
+        statusEl.innerHTML = `<span class="text-rose-400">${esc(data.detail || 'Upload failed')}</span>`;
+      }
+    }
+
+    async function loadMySubmissions() {
+      const resp = await fetch(`/api/submissions/mine?uploaded_by_role=${encodeURIComponent(getRole())}`);
+      const data = await resp.json();
+      const el = document.getElementById('my-submissions');
+      if (!data.items.length) { el.innerHTML = '<div class="text-slate-500">No uploads for this role yet.</div>'; return; }
+      el.innerHTML = data.items.map(d => `
+        <div class="flex items-center justify-between gap-2 bg-slate-950 px-2 py-1 rounded border border-slate-800">
+          <span class="truncate">${esc(d.title)}</span>
+          <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${d.status === 'approved' ? 'bg-emerald-600/30 text-emerald-300' : d.status === 'rejected' ? 'bg-rose-600/30 text-rose-300' : 'bg-amber-600/30 text-amber-300'}">${d.status}</span>
+        </div>
+      `).join('');
+    }
+
+    async function loadMemberDocs() {
+      const resp = await fetch(`/api/docs?user_role=${encodeURIComponent(getRole())}`);
+      const data = await resp.json();
+      const el = document.getElementById('member-docs');
+      if (!data.items.length) { el.innerHTML = '<div class="text-slate-500">No approved PDFs for this role.</div>'; return; }
+      el.innerHTML = data.items.map(d => `
+        <div class="flex items-center justify-between gap-2 bg-slate-950 p-2 rounded border border-slate-800">
+          <div class="min-w-0">
+            <div class="font-semibold truncate">${esc(d.title)}</div>
+            <div class="text-slate-400">${d.page_count}p • ${d.chunk_count} chunks</div>
+          </div>
+          <button onclick="openPdfModal('${esc(d.doc_id)}', '${esc(d.title)}', 1, false)" class="shrink-0 px-2.5 py-1 rounded bg-blue-600/20 hover:bg-blue-600/40 text-blue-300">View PDF</button>
+        </div>
+      `).join('');
+    }
+
+    async function openPdfModal(docId, title, pageNum, asAdmin) {
+      const modal = document.getElementById('pdf-modal');
+      document.getElementById('pdf-modal-title').textContent = `${title} (Page ${pageNum})`;
+      const url = asAdmin ? `/api/admin/docs/${encodeURIComponent(docId)}/file` : `/api/docs/${encodeURIComponent(docId)}/file?user_role=${encodeURIComponent(getRole())}`;
+      const headers = asAdmin ? { 'X-Admin-Key': getAdminKey() } : {};
+      const resp = await fetch(url, { headers });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: 'Access denied' }));
+        alert(err.detail || 'Cannot open PDF');
+        return;
+      }
+      const blob = await resp.blob();
+      if (currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
+      currentBlobUrl = URL.createObjectURL(blob);
+      document.getElementById('pdf-iframe').src = `${currentBlobUrl}#page=${pageNum}`;
+      modal.classList.remove('hidden');
+    }
+
+    function closePdfModal() {
+      document.getElementById('pdf-modal').classList.add('hidden');
+      document.getElementById('pdf-iframe').src = 'about:blank';
+    }
+
+    // ==================== ADMIN FUNCTIONS ====================
+    async function unlockAdmin() {
+      const val = document.getElementById('admin-key-input').value.trim();
+      if (val) sessionStorage.setItem('sentinel_admin_key', val);
+      await loadAdminAll();
+    }
+
+    async function adminFetch(path, opts = {}) {
+      const headers = { ...(opts.headers || {}), 'X-Admin-Key': getAdminKey() };
+      return fetch(path, { ...opts, headers });
+    }
+
+    async function loadAdminAll() {
+      const statusEl = document.getElementById('admin-auth-status');
+      const rMetrics = await adminFetch('/api/admin/metrics');
+      if (!rMetrics.ok) {
+        statusEl.innerHTML = '<span class="text-rose-400">Invalid key</span>';
+        document.getElementById('admin-body').classList.add('hidden');
+        return;
+      }
+      statusEl.innerHTML = '<span class="text-emerald-400">Unlocked</span>';
+      document.getElementById('admin-body').classList.remove('hidden');
+
+      const m = await rMetrics.json();
+      document.getElementById('m-pending').textContent = m.knowledge_base.pending_docs;
+      document.getElementById('m-approved').textContent = m.knowledge_base.approved_docs;
+      document.getElementById('m-chunks').textContent = m.knowledge_base.total_chunks;
+      document.getElementById('m-queries').textContent = `${m.efficiency.total_queries} / ${Math.round(m.efficiency.cache_hit_rate * 100)}%`;
+      document.getElementById('m-latency').textContent = `${m.latencies_ms.total_p50} / ${m.latencies_ms.total_p95}`;
+      document.getElementById('m-cost').textContent = `$${m.efficiency.total_cost_usd.toFixed(4)} / ${Math.round(m.efficiency.refusal_rate * 100)}%`;
+
+      document.getElementById('admin-low-queries').innerHTML = (m.low_score_queries || []).map(q => `
+        <div class="bg-slate-950 border border-slate-800 rounded p-2">
+          <div class="font-semibold text-slate-200">${esc(q.raw_query)}</div>
+          <div class="text-slate-400">role=${q.user_role} • score=${q.top_score ?? '-'} • refused=${q.refused}</div>
+        </div>
+      `).join('') || '<div class="text-slate-500">No low-confidence queries yet.</div>';
+
+      document.getElementById('admin-audit-logs').innerHTML = (m.recent_audit_logs || []).map(a => `
+        <div class="bg-slate-950 border border-slate-800 rounded p-2 flex justify-between gap-2">
+          <span><strong class="text-blue-400">${esc(a.action)}</strong> → ${esc(a.target_id)}</span>
+          <span class="text-slate-500 font-mono">#${a.id}</span>
+        </div>
+      `).join('') || '<div class="text-slate-500">No audit events yet.</div>';
+
+      const [rPend, rDocs] = await Promise.all([
+        adminFetch('/api/admin/submissions?status_filter=pending'),
+        adminFetch('/api/admin/docs'),
+      ]);
+      const pend = await rPend.json();
+      const docs = await rDocs.json();
+
+      document.getElementById('admin-pending-list').innerHTML = pend.items.map(d => `
+        <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="font-bold text-slate-100">${esc(d.title)} <span class="text-slate-400 font-normal">(${esc(d.filename)}, ${d.page_count}p)</span></div>
+            <div class="text-slate-400 mt-0.5">Uploaded by: ${d.uploaded_by_role} | Suggested: ${d.allowed_roles.join(', ')}</div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="openPdfModal('${esc(d.doc_id)}', '${esc(d.title)}', 1, true)" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">View PDF</button>
+            <input id="roles-${esc(d.doc_id)}" type="text" value="${esc(d.allowed_roles.join(','))}" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 w-44 text-xs" title="Allowed roles comma-separated" />
+            <button onclick="approveDoc('${esc(d.doc_id)}')" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 font-semibold text-white">Approve &amp; Chunk</button>
+            <button onclick="rejectDoc('${esc(d.doc_id)}')" class="px-2.5 py-1 rounded bg-rose-600/80 hover:bg-rose-500 text-white">Reject</button>
+          </div>
+        </div>
+      `).join('') || '<div class="text-slate-500">No pending PDFs in queue.</div>';
+
+      document.getElementById('admin-docs-list').innerHTML = docs.items.map(d => `
+        <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="font-bold truncate">${esc(d.title)}</div>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${d.status === 'approved' ? 'bg-emerald-600/30 text-emerald-300' : d.status === 'rejected' ? 'bg-rose-600/30 text-rose-300' : 'bg-amber-600/30 text-amber-300'}">${d.status}</span>
+          </div>
+          <div class="text-slate-400">Roles: ${d.allowed_roles.join(', ')} • ${d.chunk_count} chunks</div>
+          <div class="flex flex-wrap gap-1.5">
+            <button onclick="openPdfModal('${esc(d.doc_id)}', '${esc(d.title)}', 1, true)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700">View PDF</button>
+            <button onclick="inspectChunks('${esc(d.doc_id)}', '${esc(d.title)}')" class="px-2 py-1 rounded bg-blue-600/30 hover:bg-blue-600/50 text-blue-300">Chunks</button>
+            <button onclick="promptRoles('${esc(d.doc_id)}', '${esc(d.allowed_roles.join(','))}')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700">Edit Roles</button>
+            <button onclick="rechunkDoc('${esc(d.doc_id)}')" class="px-2 py-1 rounded bg-amber-600/30 hover:bg-amber-600/50 text-amber-300">Re-Chunk</button>
+            <button onclick="deleteDoc('${esc(d.doc_id)}')" class="px-2 py-1 rounded bg-rose-600/30 hover:bg-rose-600/50 text-rose-300">Delete</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function approveDoc(docId) {
+      const raw = document.getElementById(`roles-${docId}`).value;
+      const roles = raw.split(',').map(s => s.trim()).filter(Boolean);
+      const resp = await adminFetch(`/api/admin/submissions/${encodeURIComponent(docId)}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allowed_roles: roles, enrich_questions: false }),
+      });
+      if (!resp.ok) alert('Approve failed: ' + await resp.text());
+      await loadAdminAll();
+      loadMemberDocs();
+    }
+
+    async function rejectDoc(docId) {
+      const reason = prompt('Rejection reason:', 'Does not meet guidelines');
+      if (!reason) return;
+      await adminFetch(`/api/admin/submissions/${encodeURIComponent(docId)}/reject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      });
+      await loadAdminAll();
+    }
+
+    async function inspectChunks(docId, title) {
+      inspectingDocId = docId;
+      document.getElementById('chunk-panel-title').textContent = `Chunks — ${title}`;
+      const resp = await adminFetch(`/api/admin/docs/${encodeURIComponent(docId)}/chunks`);
+      const data = await resp.json();
+      const el = document.getElementById('admin-chunks-list');
+      if (!data.items.length) { el.innerHTML = '<div class="text-slate-500">0 chunks stored.</div>'; return; }
+      el.innerHTML = data.items.map(c => `
+        <div class="bg-slate-950 border border-slate-800 rounded p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-slate-200">Page ${c.page_number} • Chunk #${c.chunk_index}</span>
+            <div class="flex gap-1.5">
+              <button onclick='openEditChunk(${JSON.stringify(c.chunk_id)}, ${JSON.stringify(c.content)})' class="px-2 py-0.5 rounded bg-blue-600/30 hover:bg-blue-600/50 text-blue-300">Edit</button>
+              <button onclick="deleteChunk('${esc(c.chunk_id)}')" class="px-2 py-0.5 rounded bg-rose-600/30 hover:bg-rose-600/50 text-rose-300">Delete</button>
+            </div>
+          </div>
+          <div class="text-slate-300 whitespace-pre-wrap">${esc(c.content)}</div>
+        </div>
+      `).join('');
+    }
+
+    function openEditChunk(cid, content) {
+      editingChunkId = cid;
+      document.getElementById('edit-chunk-text').value = content;
+      document.getElementById('edit-chunk-modal').classList.remove('hidden');
+    }
+
+    function closeEditChunk() {
+      document.getElementById('edit-chunk-modal').classList.add('hidden');
+      editingChunkId = null;
+    }
+
+    async function saveEditChunk() {
+      const content = document.getElementById('edit-chunk-text').value.trim();
+      const resp = await adminFetch(`/api/admin/chunks/${encodeURIComponent(editingChunkId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      });
+      if (!resp.ok) { alert('Update failed'); return; }
+      closeEditChunk();
+      if (inspectingDocId) inspectChunks(inspectingDocId, inspectingDocId);
+    }
+
+    async function deleteChunk(cid) {
+      if (!confirm('Delete this chunk?')) return;
+      await adminFetch(`/api/admin/chunks/${encodeURIComponent(cid)}`, { method: 'DELETE' });
+      if (inspectingDocId) inspectChunks(inspectingDocId, inspectingDocId);
+      loadAdminAll();
+    }
+
+    async function promptRoles(docId, current) {
+      const raw = prompt('Allowed roles (comma-separated: intern, engineering, hr, admin):', current);
+      if (!raw) return;
+      const roles = raw.split(',').map(s => s.trim()).filter(Boolean);
+      await adminFetch(`/api/admin/docs/${encodeURIComponent(docId)}/roles`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allowed_roles: roles }),
+      });
+      await loadAdminAll();
+      loadMemberDocs();
+    }
+
+    async function rechunkDoc(docId) {
+      await adminFetch(`/api/admin/docs/${encodeURIComponent(docId)}/rechunk`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_words: 240, overlap_words: 40, enrich_questions: false }),
+      });
+      await loadAdminAll();
+      if (inspectingDocId === docId) inspectChunks(docId, docId);
+    }
+
+    async function deleteDoc(docId) {
+      if (!confirm('Delete this PDF and ALL its chunks permanently?')) return;
+      await adminFetch(`/api/admin/docs/${encodeURIComponent(docId)}`, { method: 'DELETE' });
+      if (inspectingDocId === docId) {
+        inspectingDocId = null;
+        document.getElementById('admin-chunks-list').textContent = 'Document deleted.';
+      }
+      await loadAdminAll();
+      loadMemberDocs();
+    }
+
+    checkHealth();
+    loadMemberDocs();
+    loadMySubmissions();
+  </script>
+</body>
+</html>

@@ -103,3 +103,60 @@ sentinel-rag/
    pytest -v
    ruff check app tests
    ```
+
+   # End-to-End Custom-Trained Multimodal RAG Pipeline
+
+A modular, production-oriented Retrieval-Augmented Generation (RAG) system where **every neural component—document parser, dense retriever, cross-encoder reranker, and preference-aligned generator—is custom-trained** and hosted on Hugging Face (`zer4547a`). Built and benchmarked within a strict **15 GB NVIDIA Tesla T4 VRAM** envelope using 4-bit QLoRA, contrastive learning, and on-policy Direct Preference Optimization (DPO).
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    A[Raw PDFs & Scanned Forms] --> B[Module 4: Qwen2.5-VL-3B DocParser]
+    B -->|Schema-Valid JSON| C[Chunk Store]
+    Q[User Query] --> D[Module 2: BGE-Base Retriever]
+    C --> D
+    D -->|Top-K Candidates| E[Module 3: BGE-Reranker Cross-Encoder]
+    E -->|Top-Ranked Context| F[Module 1: Qwen2.5-7B SFT + DPO Generator]
+    F -->|Grounded Answer or Strict Refusal| G[Final Response]
+```
+
+### Pipeline Stages
+
+1. **Multimodal Ingestion (`Qwen2.5-VL-3B-Instruct` QLoRA):** Parses scanned forms, invoices, and tables directly into structured JSON (`{"answer": "..."}`) without brittle OCR post-processing.
+2. **Dense Bi-Encoder Retrieval (`BAAI/bge-base-en-v1.5`):** Encodes queries and document chunks into normalized dense vectors trained with **Multiple Negatives Ranking Loss (MNRL)** against same-topic hard negatives.
+3. **Cross-Encoder Reranking (`BAAI/bge-reranker-base`):** Scores `(query, passage)` pairs jointly via full cross-attention to filter distractor chunks before generation.
+4. **Aligned Generation (`Qwen2.5-7B-Instruct` SFT → DPO):** Combines Supervised Fine-Tuning (SFT) for concise extractive answers with on-policy **DPO** trained on mined hallucinations to refuse unanswerable queries reliably.
+
+---
+
+## Model Registry (Hugging Face Hub)
+
+| Stage | Component | Base Model | Training Objective | Repository |
+| :--- | :--- | :--- | :--- | :--- |
+| **1A** | SFT Generator | `Qwen/Qwen2.5-7B-Instruct` | 4-Bit QLoRA (`r=16`, `alpha=16`) | [`zer4547a/qwen2.5-7b-org-rag-lora`](https://huggingface.co/zer4547a/qwen2.5-7b-org-rag-lora) |
+| **1B** | DPO Generator | `qwen2.5-7b-org-rag-lora` | On-Policy DPO (`beta=0.1`) | [`zer4547a/qwen2.5-7b-org-rag-dpo`](https://huggingface.co/zer4547a/qwen2.5-7b-org-rag-dpo) |
+| **2** | Dense Retriever | `BAAI/bge-base-en-v1.5` | Contrastive MNRL + Hard Negatives | [`zer4547a/bge-base-org-retriever`](https://huggingface.co/zer4547a/bge-base-org-retriever) |
+| **3** | Cross-Encoder | `BAAI/bge-reranker-base` | Pairwise Binary Cross-Entropy | [`zer4547a/bge-reranker-org`](https://huggingface.co/zer4547a/bge-reranker-org) |
+| **4** | Vision DocParser | `unsloth/Qwen2.5-VL-3B-Instruct` | 4-Bit Multimodal QLoRA (`r=16`) | [`zer4547a/qwen2.5-vl-3b-docparser`](https://huggingface.co/zer4547a/qwen2.5-vl-3b-docparser) |
+
+---
+
+## Training & Evaluation Summary
+
+| Module | Dataset & Split | Key Hyperparameters | Benchmark Metric |
+| :--- | :--- | :--- | :--- |
+| **Reranker** | SQuAD v2.0 (4,500 pairs / 200 eval groups) | `batch_size=8`, `grad_accum=2`, `lr=2e-5`, `max_len=384` | **MRR@5: 89.0% → 99.2%** |
+| **Retriever** | SQuAD v2.0 (4,000 hard-negative triples) | `batch_size=8`, `grad_accum=4`, `lr=2e-5`, `max_len=384` | Held-out Top-1 Corpus Retrieval |
+| **Generator** | SQuAD v2.0 (Stratified QA + On-Policy DPO) | 4-bit NF4, `r=16`, `lr=5e-5` (DPO), `adamw_8bit` | **78.0% SFT Refusal → DPO Aligned** |
+| **DocParser** | DocVQA (600 train / 50 test scans @ 768px) | Vision + Language LoRA (`r=16`), `lr=2e-4` | Schema-Valid JSON & Exact Match |
+
+---
+
+## Hardware & Memory Engineering
+
+All four models were trained on a single **NVIDIA Tesla T4 (15 GB VRAM)** using:
+* **4-Bit NormalFloat (`nf4`) Quantization** and `adamw_8bit` paged optimizers via Unsloth.
+* **Gradient Accumulation & Sequence Capping** (`max_seq_length=384` for dense/cross encoders; `768px` longest-edge thumbnailing for VLM visual patch tokens) to eliminate CUDA Out-Of-Memory spikes while preserving effective batch sizes.
